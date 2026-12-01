@@ -2,8 +2,8 @@ name: Rainyun Checkin
 
 on:
   schedule:
-    # 北京时间 08:44 与 21:44（Actions 用 UTC，所以是 00:44 / 13:44）
-    - cron: '44 0,13 * * *'
+    # 北京时间 08:44 （Actions 用 UTC，所以是 00:44）
+    - cron: '44 0 * * *'
   workflow_dispatch:
 
 permissions:
