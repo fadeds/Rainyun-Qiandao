@@ -1,0 +1,111 @@
+name: Rainyun 自动签到
+
+on:
+  schedule:
+    # 北京时间 12:00 = UTC 04:00（Actions 的 cron 一律按 UTC 算）
+    - cron: '0 4 * * *'
+  workflow_dispatch:      # 允许手动触发
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rainyun-signin
+  cancel-in-progress: false
+
+jobs:
+  sign-in:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 设置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # runner 自带 Google Chrome 就直接用；没有才去官方源装（避免 apt 装到 snap 壳）
+      - name: 准备 Chrome 与中文字体
+        run: |
+          if ! command -v google-chrome >/dev/null 2>&1; then
+            sudo install -d -m 0755 /etc/apt/keyrings
+            wget -qO- https://dl.google.com/linux/linux_signing_key.pub \
+              | sudo gpg --dearmor -o /etc/apt/keyrings/google-chrome.gpg
+            echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" \
+              | sudo tee /etc/apt/sources.list.d/google-chrome.list > /dev/null
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends google-chrome-stable
+          fi
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          google-chrome --version
+
+      - name: 确保 temp 目录存在
+        run: mkdir -p temp
+
+      - name: 执行签到脚本
+        env:
+          # —— 账号（二选一，多账号用 RAINYUN）——
+          # 在 Settings > Secrets and variables > Actions 里配置
+          RAINYUN: ${{ secrets.RAINYUN }}
+          RAINYUN_USER: ${{ secrets.RAINYUN_USER }}
+          RAINYUN_PASS: ${{ secrets.RAINYUN_PASS }}
+
+          # —— 1. PushPlus 微信推送 ——
+          PUSH_PLUS_TOKEN: ${{ secrets.PUSH_PLUS_TOKEN }}
+          PUSH_PLUS_USER: ${{ secrets.PUSH_PLUS_USER }}      # 可选：群组编码
+
+          # —— 2. SMTP 邮件推送 ——
+          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+          SMTP_SSL: ${{ secrets.SMTP_SSL }}
+          SMTP_EMAIL: ${{ secrets.SMTP_EMAIL }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_NAME: ${{ secrets.SMTP_NAME }}
+
+          # —— 3. Bark（iOS 推送）——
+          BARK_PUSH: ${{ secrets.BARK_PUSH }}                # 设备码或完整 URL
+
+          # —— 4. 钉钉机器人 ——
+          DD_BOT_SECRET: ${{ secrets.DD_BOT_SECRET }}
+          DD_BOT_TOKEN: ${{ secrets.DD_BOT_TOKEN }}
+
+          # —— 5. 飞书机器人 ——
+          FSKEY: ${{ secrets.FSKEY }}                        # 飞书 Webhook 密钥
+
+          # —— 6. Telegram 机器人 ——
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_USER_ID: ${{ secrets.TG_USER_ID }}
+
+          # —— 7. Server 酱 ——
+          PUSH_KEY: ${{ secrets.PUSH_KEY }}                  # 兼容旧版/Turbo 版
+
+          # —— 运行参数 ——
+          HEADLESS: 'true'          # CI 里没有显示器，必须无头
+          DEBUG: 'false'            # 改 true 输出更多排错信息
+          CHROME_PATH: /usr/bin/google-chrome
+          CHECKIN_REWARD: ${{ vars.CHECKIN_REWARD || 'point' }}
+          ACCOUNT_DELAY: ${{ vars.ACCOUNT_DELAY || '10' }}
+        run: |
+          set -o pipefail
+          python rainyun.py 2>&1 | tee run.log
+
+      - name: 保存运行日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rainyun-log-${{ github.run_id }}
+          path: run.log
+          retention-days: 7
+
+      - name: 清理临时文件
+        if: always()      # 即使前面步骤失败也执行清理
+        run: rm -rf temp run.log
